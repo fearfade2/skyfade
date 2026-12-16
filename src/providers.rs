@@ -1,4 +1,4 @@
-//! Optional one-request, text-only OpenAI-compatible clients. A saved
+//! Text chat and separately authorized desktop vision requests. A saved
 //! profile is just metadata, NOT permission to contact its host. The GUI
 //! supplies an ephemeral key and initiates each request separately.
 //!
@@ -336,6 +336,7 @@ fn config() -> Config {
 enum Task<'a> {
     List,
     Ask(&'a str),
+    Desktop(&'a Value),
 }
 
 fn prepare(provider: &Provider, key: &str, task: Task<'_>) -> Result<Request<Vec<u8>>, String> {
@@ -349,6 +350,19 @@ fn prepare(provider: &Provider, key: &str, task: Task<'_>) -> Result<Request<Vec
     }
     let (builder, data) = match task {
         Task::List => (Request::get(format!("{base}/models")), Vec::new()),
+        Task::Desktop(payload) => {
+            provider.validate()?;
+            let body = serde_json::to_vec(payload).map_err(|_| BAD_REPLY)?;
+            if body.len() > 8 * 1024 * 1024 || body.windows(key.len()).any(|s| s == key.as_bytes())
+            {
+                return Err(REFLECTED.into());
+            }
+            (
+                Request::post(format!("{base}/chat/completions"))
+                    .header(header::CONTENT_TYPE, "application/json"),
+                body,
+            )
+        }
         Task::Ask(text) => {
             provider.validate()?;
             conversation::checked_len(text, conversation::MAX_QUESTION)?;
@@ -406,6 +420,8 @@ fn response(
         403 => return Err(
             "Провайдер отказал в доступе (HTTP 403). Проверьте разрешения ключа и поддержку клиента.".into()
         ),
+        410 => return Err("Модель больше недоступна на сервере. Выберите другую.".into()),
+        500..=599 => return Err("Временная ошибка сервиса модели. Попробуйте другую модель.".into()),
         402 => return Err("На стороне провайдера требуется оплата.".into()),
         429 => return Err("Провайдер ограничил частоту запросов или исчерпана квота.".into()),
         400 | 404 | 422 => {
@@ -501,7 +517,7 @@ fn execute(
     );
     let limit = match task {
         Task::List => MAX_LIST,
-        Task::Ask(_) => MAX_REPLY,
+        Task::Ask(_) | Task::Desktop(_) => MAX_REPLY,
     };
     run_once(agent, req, limit, cancel)
 }
@@ -584,6 +600,26 @@ fn answer(value: Value, key: &str) -> Result<String, String> {
         return Err(REFLECTED.into());
     }
     Ok(text)
+}
+
+pub(crate) fn desktop_step(
+    provider: &Provider,
+    key: &str,
+    mut payload: Value,
+    cancel: &AtomicBool,
+) -> Result<String, String> {
+    payload["model"] = json!(provider.model);
+    if provider.kind == Kind::OpenAi {
+        payload
+            .as_object_mut()
+            .ok_or(BAD_REPLY)?
+            .remove("max_tokens");
+        payload["max_completion_tokens"] = json!(1200);
+        payload["store"] = json!(false);
+    }
+    let reply = execute(provider, key, Task::Desktop(&payload), cancel)?;
+    not_stopped(cancel)?;
+    answer(reply, key)
 }
 
 pub fn models(provider: &Provider, key: &str, cancel: &AtomicBool) -> Result<Vec<String>, String> {

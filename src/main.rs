@@ -4,6 +4,8 @@
 )]
 
 #[cfg(feature = "gui")]
+mod agent;
+#[cfg(feature = "gui")]
 mod app_catalog;
 #[cfg(feature = "browser")]
 mod browser_session;
@@ -72,11 +74,12 @@ fn run() -> Result<(), String> {
         return Ok(());
     }
     if args.iter().any(|a| a == "--help" || a == "-h") {
-        println!("skyfade {}\n  --demo       Изолированный демонстрационный режим без захвата и ввода\n  --version    Версия приложения\n  --help       Справка\nБез аргументов запускается обычное окно приложения.", env!("CARGO_PKG_VERSION"));
+        println!("skyfade {}\n  --agent      ИИ-агент рабочего стола (по умолчанию)\n  --classic    Чат и редактор\n  --demo       Изолированный демонстрационный режим без захвата и ввода\n  --version    Версия приложения\n  --help       Справка\nБез аргументов запускается обычное окно приложения.", env!("CARGO_PKG_VERSION"));
         return Ok(());
     }
     let demo = match args.as_slice() {
         [] => false,
+        [arg] if arg == "--classic" || arg == "--agent" => false,
         [arg] if arg == "--demo" => true,
         _ => return Err("Неизвестный параметр. Используйте --help.".into()),
     };
@@ -90,7 +93,7 @@ fn run() -> Result<(), String> {
                 show_startup_error(_message);
             })?)
         };
-        ui::launch(demo).map_err(|detail| {
+        ui::launch(demo, !demo && !args.iter().any(|a| a == "--classic")).map_err(|detail| {
             let lower = detail.to_ascii_lowercase();
             let message = if lower.contains("display")
                 || lower.contains("wayland")

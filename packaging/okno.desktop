@@ -2,7 +2,8 @@
 Type=Application
 Name=skyfade
 Name[en]=skyfade
-Comment=Локальный помощник для выбранного окна
+Comment=Skyfade Desktop Agent
+Comment[ru]=ИИ-агент рабочего стола
 Exec=skyfade
 Icon=skyfade
 Terminal=false

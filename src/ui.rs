@@ -62,7 +62,7 @@ enum Mode {
     See,
 }
 
-pub fn launch(demo: bool) -> Result<(), String> {
+pub fn launch(demo: bool, agent: bool) -> Result<(), String> {
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_title("skyfade")
@@ -77,6 +77,9 @@ pub fn launch(demo: bool) -> Result<(), String> {
         options,
         Box::new(move |cc| {
             fonts(&cc.egui_ctx);
+            if agent {
+                return Ok(Box::new(crate::agent::Pilot::new(cc)));
+            }
             let mut desk = Desk::new(demo);
             if !demo {
                 desk.tray = crate::tray::Tray::new(cc).ok();

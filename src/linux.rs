@@ -60,7 +60,7 @@ fn allow_display(display: &str, session: &str, wayland: bool) -> Fallible<()> {
     Ok(())
 }
 
-fn session_display() -> Fallible<String> {
+pub(crate) fn session_display() -> Fallible<String> {
     let display = std::env::var("DISPLAY").unwrap_or_default();
     allow_display(
         &display,
@@ -83,7 +83,7 @@ fn birth_time(stat: &str) -> Option<u64> {
         .filter(|&n| n != 0)
 }
 
-fn unprivileged_uid(status: &str) -> Option<u32> {
+pub(crate) fn unprivileged_uid(status: &str) -> Option<u32> {
     let get = |key| status.lines().find_map(|s| s.strip_prefix(key));
     let mut ids = get("Uid:")?.split_ascii_whitespace();
     let uid = ids.next()?.parse::<u32>().ok()?;

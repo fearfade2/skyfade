@@ -2,7 +2,7 @@
 //! Only the editor's approved child receives a bounded, synchronous message.
 //! All checks below are in addition to the UI's one-shot approval.
 #[cfg(all(target_os = "windows", feature = "gui"))]
-pub(crate) use native::{activate_app_window, app_window, capture_live};
+pub(crate) use native::{activate_app_window, app_window, capture_live, check_agent_desktop};
 #[cfg(target_os = "windows")]
 pub use native::{capture, execute, inspect, list_targets};
 #[cfg(all(target_os = "windows", feature = "gui"))]
@@ -423,6 +423,13 @@ mod native {
                 .split(|&v| v == 0)
                 .next()
                 .is_some_and(|s| ascii_name_is(s, b"default"))
+    }
+
+    #[cfg(feature = "gui")]
+    pub(crate) fn check_agent_desktop() -> Result<(), String> {
+        desktop_check()?;
+        // SAFETY: query only our process token.
+        identity(unsafe { GetCurrentProcess() }).map(|_| ())
     }
 
     fn desktop_check() -> Result<(), String> {

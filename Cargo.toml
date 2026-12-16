@@ -1,9 +1,9 @@
 [package]
 name = "skyfade"
-version = "0.1.5"
+version = "0.2.0"
 edition = "2021"
 rust-version = "1.89"
-description = "A local, foreground-only desktop accessibility companion"
+description = "A visual desktop agent with user-reviewed input for Linux and Windows"
 publish = false
 default-run = "okno-assistant"
 autotests = false
@@ -16,6 +16,7 @@ voice = ["dep:sha2"]
 gui = ["dep:eframe", "dep:image", "dep:base64"]
 
 [dependencies]
+raw-window-handle = "=0.6.2"
 ureq = { version = "=3.6.0", default-features = false, features = ["rustls-no-provider", "rustls-webpki-roots"], optional = true }
 rustls = { version = "=0.23.49", default-features = false, features = ["std", "tls12", "ring"], optional = true }
 url = { version = "=2.5.9", optional = true }
@@ -29,7 +30,7 @@ sha2 = { version = "0.10", optional = true }
 eframe = { version = "=0.31.1", default-features = false, features = ["default_fonts", "glow", "x11", "wayland"], optional = true }
 
 [target.'cfg(target_os = "linux")'.dependencies]
-x11rb = { version = "=0.13.2", features = ["composite", "res"] }
+x11rb = { version = "=0.13.2", features = ["composite", "res", "xtest"] }
 
 [profile.release]
 opt-level = "s"
@@ -46,8 +47,7 @@ name = "okno-fixture"
 path = "tests/fixtures/main.rs"
 
 [target.'cfg(target_os = "windows")'.dependencies]
-raw-window-handle = "=0.6.2"
-windows-sys = { version = "=0.61.2", features = ["Win32_Foundation", "Win32_Graphics_Dwm", "Win32_Graphics_Gdi", "Win32_Media_Audio", "Win32_Security", "Win32_Security_Credentials", "Win32_Security_Cryptography", "Win32_Security_Cryptography_Catalog", "Win32_Security_Cryptography_Sip", "Win32_Security_WinTrust", "Win32_System_Com", "Win32_System_IO", "Win32_System_JobObjects", "Win32_System_Pipes", "Win32_System_Registry", "Win32_Storage_Packaging_Appx", "Win32_Storage_Xps", "Win32_Storage_FileSystem", "Win32_System_Threading", "Win32_System_WindowsProgramming", "Win32_System_LibraryLoader", "Win32_System_StationsAndDesktops", "Win32_System_SystemInformation", "Win32_UI_Controls", "Win32_UI_HiDpi", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
+windows-sys = { version = "=0.61.2", features = ["Win32_Foundation", "Win32_Graphics_Dwm", "Win32_Graphics_Gdi", "Win32_UI_Input_KeyboardAndMouse", "Win32_Media_Audio", "Win32_Security", "Win32_Security_Credentials", "Win32_Security_Cryptography", "Win32_Security_Cryptography_Catalog", "Win32_Security_Cryptography_Sip", "Win32_Security_WinTrust", "Win32_System_Com", "Win32_System_IO", "Win32_System_JobObjects", "Win32_System_Pipes", "Win32_System_Registry", "Win32_Storage_Packaging_Appx", "Win32_Storage_Xps", "Win32_Storage_FileSystem", "Win32_System_Threading", "Win32_System_WindowsProgramming", "Win32_System_LibraryLoader", "Win32_System_StationsAndDesktops", "Win32_System_SystemInformation", "Win32_UI_Controls", "Win32_UI_HiDpi", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
 
 [[test]]
 name = "invariants"

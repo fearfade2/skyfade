@@ -128,6 +128,33 @@ fn encode(frame: &Frame, guard: &Guard<'_>) -> Result<Vec<u8>, String> {
     Ok(png)
 }
 
+pub(crate) fn agent_payload(
+    frame: &Frame,
+    system: &str,
+    task: &str,
+    cancel: &AtomicBool,
+) -> Result<Value, String> {
+    let png = encode(frame, &Guard::new(cancel))?;
+    Ok(json!({
+        "model":"local","stream":false,"max_tokens":384,
+        "messages":[
+            {"role":"system","content":system},
+            {"role":"user","content":[
+                {"type":"image_url","image_url":{"url":format!("data:image/png;base64,{}",STANDARD.encode(png))}},
+                {"type":"text","text":task}
+            ]}
+        ]
+    }))
+}
+
+pub(crate) fn local_step(body: Value, cancel: &AtomicBool) -> Result<String, String> {
+    submit(
+        &Guard::new(cancel),
+        &serde_json::to_vec(&body).map_err(|_| MALFORMED)?,
+        Mode::Image,
+    )
+}
+
 fn payload(frame: &Frame, question: &str, guard: &Guard<'_>) -> Result<Vec<u8>, String> {
     guard.check()?;
     if question.len() > MAX_QUESTION * 4 || question.chars().count() > MAX_QUESTION {

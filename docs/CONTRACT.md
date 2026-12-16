@@ -1,4 +1,7 @@
 # Integration contract
+
+> This document covers the classic interface (`--classic`). See the [desktop agent guide](../README.md) for whole-screen capture and API access.
+
 Independent original Rust application, package okno-assistant, product «Окно».
 No screenshots/audio leave the local machine; view is on explicit user gesture.
 Only native, allowlisted benign editor targets and bundled fixture; no real browser automation,
