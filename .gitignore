@@ -1,0 +1,9 @@
+/target/
+/dist/
+/local/
+*.log
+*.pyc
+__pycache__/
+.env
+.env.*
+.DS_Store

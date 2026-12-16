@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=skyfade
+Name[en]=skyfade
+Comment=Локальный помощник для выбранного окна
+Exec=skyfade
+Icon=skyfade
+Terminal=false
+Categories=Accessibility;Utility;
+StartupNotify=true
