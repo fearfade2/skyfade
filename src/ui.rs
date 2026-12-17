@@ -62,11 +62,17 @@ enum Mode {
     See,
 }
 
+#[cfg(test)]
+pub(crate) fn init_agent_test_fonts(ctx: &Context) {
+    fonts(ctx);
+}
+
 pub fn launch(demo: bool, agent: bool) -> Result<(), String> {
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_title("skyfade")
-            .with_inner_size(WINDOW)
+            .with_decorations(!agent)
+            .with_inner_size(if agent { [1200., 760.] } else { WINDOW })
             .with_min_inner_size(MIN_SIZE)
             .with_icon(icon()?),
         persist_window: false,
@@ -1396,7 +1402,7 @@ impl Desk {
         }
         self.was_minimized = minimized;
         let close = ctx.input(|i| i.viewport().close_requested());
-        let quit = ctx.input(|i| i.modifiers.command && i.key_pressed(Key::Q));
+        let quit = ctx.input(crate::tray::quit_shortcut);
         let wants_exit = self.exit_after_keyring || quit || fired(flags, TrayEvent::Exit);
         if wants_exit || (close && !self.tray_available()) {
             self.stop();

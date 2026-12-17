@@ -18,6 +18,8 @@ pub enum Error {
     InvalidIdentity,
     InvalidSecret,
     Unavailable,
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+    NoDefault,
     Locked,
     #[cfg_attr(target_os = "windows", allow(dead_code))]
     Conflict,
@@ -31,7 +33,11 @@ impl fmt::Display for Error {
         out.write_str(match self {
             Self::InvalidIdentity => "Сначала сохраните профиль с корректным адресом провайдера.",
             Self::InvalidSecret => "Нужен корректный API-ключ: 8–1024 символа, без пробелов или префикса Bearer.",
-            Self::Unavailable => "Хранилище ключей ОС недоступно. Проверьте системную связку ключей.",
+            #[cfg(target_os = "linux")]
+            Self::Unavailable => "Служба ключей недоступна. Проверьте Secret Service и libsecret в своём сеансе.",
+            #[cfg(not(target_os = "linux"))]
+            Self::Unavailable => "Хранилище ключей ОС недоступно. Проверьте диспетчер учётных данных.",
+            Self::NoDefault => "В системе нет постоянной связки ключей по умолчанию. В KWallet Manager откройте или создайте кошелёк по умолчанию (обычно kdewallet). В GNOME назначьте постоянную связку по умолчанию. Вернитесь в Skyfade и повторите.",
             Self::Locked => "Хранилище ключей заблокировано. Разблокируйте его в настройках ОС и повторите.",
             Self::Conflict => "Для профиля найдено несколько ключей. Удалите их перед новым сохранением.",
             Self::TimedOut => "Хранилище не ответило вовремя. Проверьте состояние ключа и повторите при необходимости.",
@@ -93,6 +99,12 @@ impl<'a> Identity<'a> {
         }
         Ok(Self(token))
     }
+}
+
+/// Explicit, status-only inspection of the current desktop service.
+#[cfg(target_os = "linux")]
+pub(crate) fn status() -> Result<(), Error> {
+    backend::status()
 }
 
 /// None means the record is absent, not merely locked or unreachable.

@@ -65,6 +65,23 @@ pub(crate) fn fired(flags: u8, event: TrayEvent) -> bool {
     flags & event as u8 != 0
 }
 
+/// A full key chord can arrive in one frame. Match modifiers on the actual
+/// press, not the final frame snapshot; AltGr+Q can be text, not Quit.
+pub(crate) fn quit_shortcut(input: &eframe::egui::InputState) -> bool {
+    use eframe::egui::{Event, Key, Modifiers};
+    input.focused
+        && input.events.iter().any(|event| match event {
+            Event::Key {
+                key: Key::Q,
+                pressed: true,
+                repeat: false,
+                modifiers,
+                ..
+            } => modifiers.matches_exact(Modifiers::COMMAND),
+            _ => false,
+        })
+}
+
 // eframe 0.31.1 may stop painting a minimized HWND. A tray gesture
 // restores only this app's existing root window so the queued eframe
 // command can run. Never synthesize Alt or focus input.

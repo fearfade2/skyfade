@@ -93,10 +93,9 @@ impl Desktop {
         }
         Ok(w as u64)
     }
-    pub fn shot(&self) -> Result<Shot> {
-        let focus = self.focus()?;
-        // SAFETY: validate geometry, use an owned compatible DC/bitmap and
-        // restore the old object before reading the bounded top-down bitmap.
+    fn dock_geometry(&self, scale: f32) -> Result<DockGeometry> {
+        crate::windows::check_agent_desktop()?;
+        // SAFETY: read the visible controller and primary monitor bounds only.
         unsafe {
             let mut r = RECT::default();
             if IsIconic(self.panel) != 0
@@ -106,9 +105,24 @@ impl Desktop {
                 return Err(ERR.into());
             }
             let (w, h) = (GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN));
-            if w <= 0 || h <= 0 || w as usize * h as usize > Frame::MAX_PIXELS {
+            if w <= 0 || h <= 0 {
                 return Err(ERR.into());
             }
+            DockGeometry::checked(
+                w as u32,
+                h as u32,
+                (r.left, r.top, r.right, r.bottom),
+                scale,
+            )
+        }
+    }
+    pub fn shot(&self, observe_only: bool, scale: f32) -> Result<Shot> {
+        let focus = if observe_only { 0 } else { self.focus()? };
+        let geometry = self.dock_geometry(scale)?;
+        let [w, h] = geometry.screen.map(|n| n as i32);
+        // SAFETY: use an owned compatible DC/bitmap, restore the old object
+        // before reading the bounded top-down bitmap, and release all handles.
+        unsafe {
             let mut rgba = vec![0u8; w as usize * h as usize * 4];
             let dc = GetDC(null_mut());
             if dc.is_null() {
@@ -152,16 +166,13 @@ impl Desktop {
                 DeleteDC(mem);
             }
             ReleaseDC(null_mut(), dc);
-            if count != h || self.focus()? != focus {
+            if count != h
+                || self.dock_geometry(scale)? != geometry
+                || (!observe_only && self.focus()? != focus)
+            {
                 return Err(ERR.into());
             }
-            Shot::from_bgra(
-                w as u32,
-                h as u32,
-                rgba,
-                focus,
-                (r.left, r.top, r.right, r.bottom),
-            )
+            Shot::from_bgra(geometry, rgba, focus)
         }
     }
     pub fn perform(&self, action: &Action, focus: u64, stop: &AtomicBool) -> Result<()> {

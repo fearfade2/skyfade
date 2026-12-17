@@ -1,7 +1,7 @@
 1 ICON "packaging/okno.ico"
 1 VERSIONINFO
-FILEVERSION 0,2,0,0
-PRODUCTVERSION 0,2,0,0
+FILEVERSION 0,2,1,0
+PRODUCTVERSION 0,2,1,0
 FILEFLAGSMASK 0x3fL
 FILEFLAGS 0
 FILEOS 0x00040004L
@@ -13,8 +13,8 @@ BEGIN
     BEGIN
       VALUE "FileDescription", "skyfade - Desktop Agent\0"
       VALUE "ProductName", "skyfade\0"
-      VALUE "FileVersion", "0.2.0\0"
-      VALUE "ProductVersion", "0.2.0\0"
+      VALUE "FileVersion", "0.2.1\0"
+      VALUE "ProductVersion", "0.2.1\0"
     END
   END
   BLOCK "VarFileInfo"

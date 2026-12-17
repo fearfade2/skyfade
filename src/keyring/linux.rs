@@ -94,6 +94,7 @@ imports! {
     child: unsafe extern "C" fn(P, usize) -> P = "g_variant_get_child_value",
     count: unsafe extern "C" fn(P) -> usize = "g_variant_n_children",
     variant_string: unsafe extern "C" fn(P, *mut usize) -> *const c_char = "g_variant_get_string",
+    is_type: unsafe extern "C" fn(P, *const c_void) -> c_int = "g_variant_is_of_type",
     variant_bool: unsafe extern "C" fn(P) -> c_int = "g_variant_get_boolean",
     variant_unref: Release = "g_variant_unref",
 }
@@ -262,6 +263,28 @@ impl Session {
         parameters: P,
         expected: &CStr,
     ) -> Result<Owned, Error> {
+        self.call_no_start(
+            bus,
+            (
+                c"org.freedesktop.DBus",
+                c"/org/freedesktop/DBus",
+                c"org.freedesktop.DBus",
+            ),
+            method,
+            parameters,
+            expected,
+        )
+    }
+
+    fn call_no_start(
+        &self,
+        bus: &Owned,
+        (destination, path, interface): (&CStr, &CStr, &CStr),
+        method: &CStr,
+        parameters: P,
+        expected: &CStr,
+    ) -> Result<Owned, Error> {
+        const NO_AUTO_START: c_uint = 1;
         let mut err = ptr::null_mut();
         let a = self.api;
         // SAFETY: documented GDBus ABI. `expected` contains a static valid
@@ -269,13 +292,13 @@ impl Session {
         let raw = unsafe {
             (a.bus_call)(
                 bus.as_ptr(),
-                c"org.freedesktop.DBus".as_ptr(),
-                c"/org/freedesktop/DBus".as_ptr(),
-                c"org.freedesktop.DBus".as_ptr(),
+                destination.as_ptr(),
+                path.as_ptr(),
+                interface.as_ptr(),
                 method.as_ptr(),
                 parameters,
                 expected.as_ptr().cast(),
-                1,
+                NO_AUTO_START,
                 3200,
                 self.cancel.as_ptr(),
                 &mut err,
@@ -288,7 +311,8 @@ impl Session {
 
     fn variant_child(&self, parent: &Owned, i: usize) -> Result<Owned, Error> {
         // SAFETY: replies are validated against the specified tuple signatures;
-        // callers use index 0 of a one-member tuple or a checked array index.
+        // callers use index 0 of a one-member tuple, a boxed variant, or a
+        // checked array index.
         let raw = unsafe { (self.api.child)(parent.as_ptr(), i) };
         Owned::new(raw, self.api.variant_unref).ok_or(Error::Unavailable)
     }
@@ -301,19 +325,106 @@ impl Session {
         Ok(unsafe { (a.variant_bool)(value.as_ptr()) } != 0)
     }
 
+    fn session_bus(&self) -> Result<Owned, Error> {
+        const BUS_SESSION: c_int = 2;
+        let mut err = ptr::null_mut();
+        let raw = unsafe { (self.api.bus_get)(BUS_SESSION, self.cancel.as_ptr(), &mut err) };
+        let bus = Owned::new(raw, self.api.obj_unref);
+        self.checked(err, Error::Unavailable)?;
+        bus.ok_or(Error::Unavailable)
+    }
+
+    /// The caller obtained this field from a type-checked (s) or (o) response.
+    /// Reference the variant, not the current DBus connection, for its lifetime.
+    fn reply_string<'a>(&self, value: &'a Owned) -> Result<&'a CStr, Error> {
+        // SAFETY: GLib guarantees NUL-terminated storage for these types until
+        // the owning variant is released.
+        let ptr = unsafe { (self.api.variant_string)(value.as_ptr(), ptr::null_mut()) };
+        if ptr.is_null() {
+            return Err(Error::Unavailable);
+        }
+        Ok(unsafe { CStr::from_ptr(ptr) })
+    }
+
+    /// A user-triggered readiness probe. It does NOT run the service activation
+    /// path, create a libsecret session, enumerate/search for items, unlock a
+    /// collection or fetch any secret. Pin calls to the current unique owner;
+    /// never auto-start a daemon or follow a replacement during the check.
+    fn status_only(&self) -> Result<(), Error> {
+        let a = self.api;
+        let bus = self.session_bus()?;
+        let string_arg =
+            |name: &CStr| unsafe { (a.new_tuple)([(a.new_string)(name.as_ptr())].as_ptr(), 1) };
+        let reply = self.bus_call(
+            &bus,
+            c"GetNameOwner",
+            string_arg(c"org.freedesktop.secrets"),
+            c"(s)",
+        )?;
+        let owner = self.variant_child(&reply, 0)?;
+        let dest = self.reply_string(&owner)?;
+        if !dest.to_bytes().starts_with(b":") {
+            return Err(Error::Unavailable);
+        }
+        let alias = |name: &CStr| -> Result<Owned, Error> {
+            let reply = self.call_no_start(
+                &bus,
+                (
+                    dest,
+                    c"/org/freedesktop/secrets",
+                    c"org.freedesktop.Secret.Service",
+                ),
+                c"ReadAlias",
+                string_arg(name),
+                c"(o)",
+            )?;
+            self.variant_child(&reply, 0)
+        };
+        let default_path = alias(c"default")?;
+        let path = self.reply_string(&default_path)?;
+        if path == c"/"
+            || path == c"/org/freedesktop/secrets/collection/session"
+            || self.reply_string(&alias(c"session")?)? == path
+        {
+            return Err(Error::NoDefault);
+        }
+        let args = unsafe {
+            (a.new_tuple)(
+                [
+                    (a.new_string)(c"org.freedesktop.Secret.Collection".as_ptr()),
+                    (a.new_string)(c"Locked".as_ptr()),
+                ]
+                .as_ptr(),
+                2,
+            )
+        };
+        let reply = self.call_no_start(
+            &bus,
+            (dest, path, c"org.freedesktop.DBus.Properties"),
+            c"Get",
+            args,
+            c"(v)",
+        )?;
+        let variant = self.variant_child(&reply, 0)?;
+        let locked = self.variant_child(&variant, 0)?;
+        // SAFETY: (v) can wrap a value of any type, so validate before reading.
+        if unsafe { (a.is_type)(locked.as_ptr(), c"b".as_ptr().cast()) } == 0 {
+            return Err(Error::Unavailable);
+        }
+        if unsafe { (a.variant_bool)(locked.as_ptr()) } != 0 {
+            return Err(Error::Locked);
+        }
+        Ok(())
+    }
+
     /// Recent KDE installs activate ksecretd under a different fixed name.
     /// Existing Secret Service ownership/activation takes precedence. No
     /// credential attributes or bytes ever go to the KDE alias or bus daemon.
     fn ensure_secret_service(&self) -> Result<(), Error> {
-        const BUS_SESSION: c_int = 2;
         let a = self.api;
         let fdo = c"org.freedesktop.secrets";
         let compat = c"org.kde.secretservicecompat";
-        let mut err = ptr::null_mut();
-        let raw = unsafe { (a.bus_get)(BUS_SESSION, self.cancel.as_ptr(), &mut err) };
-        let bus = Owned::new(raw, a.obj_unref);
-        self.checked(err, Error::Unavailable)?;
-        let bus = bus.ok_or(Error::Unavailable)?;
+        let bus = self.session_bus()?;
         if self.has_owner(&bus, fdo)? {
             return Ok(());
         }
@@ -381,7 +492,9 @@ impl Session {
         let raw = unsafe { (a.collection)(service.as_ptr(), c"default".as_ptr(), 0, c, &mut err) };
         let default = Owned::new(raw, a.obj_unref);
         self.checked(err, Error::Unavailable)?;
-        let default = default.ok_or(Error::Unavailable)?;
+        // libsecret returns NULL without GError when no alias is assigned
+        // (ReadAlias returns "/"). This is not a missing or locked service.
+        let default = default.ok_or(Error::NoDefault)?;
         if unsafe { (a.collection_locked)(default.as_ptr()) } != 0 {
             return Err(Error::Locked);
         }
@@ -400,7 +513,7 @@ impl Session {
                 .as_ref()
                 .is_some_and(|s| unsafe { CStr::from_ptr(s.as_ptr().cast()) } == path)
         {
-            return Err(Error::Unavailable);
+            return Err(Error::NoDefault);
         }
         Ok(Collection {
             object: default,
@@ -491,6 +604,10 @@ struct Attributes {
     // Struct fields drop in declaration order. The table borrows token.
     table: Owned,
     _token: CString,
+}
+
+pub(super) fn status() -> Result<(), Error> {
+    Session::run(Session::status_only)
 }
 
 pub(super) fn load(id: &Identity<'_>) -> Result<Option<Secret>, Error> {

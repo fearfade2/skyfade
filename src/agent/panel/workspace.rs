@@ -1,18 +1,57 @@
 use super::*;
 use egui::{Align, Layout, Pos2, UiBuilder, Vec2};
-const RAIL: Color = Color::from_rgb(17, 17, 20);
-const WHITE: Color = Color::from_rgb(244, 244, 247);
-const DIM: Color = Color::from_rgb(146, 146, 160);
+
+mod chrome;
+mod conversation;
+mod favorites;
+pub(super) use favorites::Favorites;
+mod pages;
+mod preferences;
+mod sidebar;
+use super::motion::toggle as motion;
+use chrome::{drag_title, menu, Action};
+
+pub(super) const RAIL: Color = Color::from_rgb(14, 14, 16);
+const INK: Color = Color::from_rgb(194, 194, 199);
+const FIELD: Color = Color::from_rgb(24, 24, 27);
+const STROKE: Color = Color::from_rgb(48, 48, 51);
+const TASKS: [(Icon, &str, &str); 6] = [
+    (
+        Icon::Screen,
+        "Опиши весь экран",
+        "Опиши, что сейчас видно на экране, без кликов и ввода.",
+    ),
+    (
+        Icon::Search,
+        "Найди слово в документе",
+        "В открытом редакторе открой поиск и найди слово «макет».",
+    ),
+    (
+        Icon::Pointer,
+        "Нажми кнопку в приложении",
+        "Найди кнопку «Далее» в активном окне и нажми её один раз.",
+    ),
+    (
+        Icon::Write,
+        "Набери текст в редакторе",
+        "Введи в пустой строке открытого редактора «План на сегодня».",
+    ),
+    (
+        Icon::Layers,
+        "Перейди к следующему полю",
+        "Нажми Tab один раз и опиши, какое поле теперь выбрано.",
+    ),
+    (
+        Icon::Archive,
+        "Прокрути страницу ниже",
+        "Прокрути страницу немного вниз и опиши, что появилось на экране.",
+    ),
+];
 fn place(at: Pos2, w: f32, h: f32) -> Rect {
     Rect::from_min_size(at, vec2(w, h))
 }
-fn text(ui: &Ui, at: Pos2, align: Align2, label: &str, size: f32, color: Color, strong: bool) {
-    let font = if strong {
-        FontId::new(size, egui::FontFamily::Name("strong".into()))
-    } else {
-        FontId::proportional(size)
-    };
-    ui.painter().text(at, align, label, font, color);
+fn square(at: Pos2, n: f32) -> Rect {
+    Rect::from_center_size(at, Vec2::splat(n))
 }
 fn region(ui: &mut Ui, rect: Rect, salt: &str) -> Ui {
     let mut child = ui.new_child(
@@ -24,559 +63,513 @@ fn region(ui: &mut Ui, rect: Rect, salt: &str) -> Ui {
     child.set_clip_rect(rect.intersect(ui.clip_rect()));
     child
 }
-fn hit(ui: &mut Ui, r: Rect, id: impl std::hash::Hash, selected: bool) -> egui::Response {
-    let id = ui.id().with(id);
-    let response = ui
+fn font(size: f32, bold: bool) -> FontId {
+    if bold {
+        FontId::new(size, egui::FontFamily::Name("strong".into()))
+    } else {
+        FontId::proportional(size)
+    }
+}
+fn width(ui: &Ui, s: &str, size: f32) -> f32 {
+    ui.painter()
+        .layout_no_wrap(s.to_owned(), font(size, false), WHITE)
+        .size()
+        .x
+        .ceil()
+}
+fn text(ui: &Ui, at: Pos2, align: Align2, s: &str, size: f32, c: Color, bold: bool) {
+    let g = ui
+        .painter()
+        .layout_no_wrap(s.to_owned(), font(size, bold), c);
+    let r = align.anchor_size(at, g.size());
+    ui.painter().galley(r.min, g, c);
+}
+fn left(ui: &Ui, r: Rect, s: &str, size: f32, color: Color) {
+    let mut job = egui::text::LayoutJob::simple_singleline(
+        s.replace(['\n', '\r'], " "),
+        font(size, false),
+        color,
+    );
+    job.wrap.max_width = r.width().max(1.);
+    job.wrap.max_rows = 1;
+    job.wrap.break_anywhere = true;
+    let g = ui.painter().layout_job(job);
+    let min = r.left_center() - vec2(0., g.size().y * 0.5);
+    ui.painter()
+        .with_clip_rect(r.intersect(ui.clip_rect()))
+        .galley(min, g, color);
+}
+fn line(ui: &Ui, r: Rect) {
+    ui.painter().hline(r.x_range(), r.bottom(), (1., EDGE));
+}
+fn hit(ui: &mut Ui, r: Rect, key: impl std::hash::Hash, selected: bool) -> egui::Response {
+    let id = ui.id().with(key);
+    let resp = ui
         .interact(r, id, Sense::click())
         .on_hover_cursor(egui::CursorIcon::PointingHand);
-    let hot =
-        ui.ctx()
-            .animate_bool_with_time(id.with("hover"), response.hovered() || selected, 0.12);
+    let hot = motion(ui, id.with("hover"), resp.hovered() || selected, 0.11);
+    let amt = motion(ui, id.with("push"), resp.is_pointer_button_down_on(), 0.08);
     if hot > 0. {
+        let c = if selected {
+            Color::from_rgb(32, 32, 35)
+        } else {
+            Color::from_rgb(42, 42, 45)
+        };
         ui.painter().rect_filled(
-            r,
+            r.shrink(amt * 1.1),
             9,
-            Color::from_rgb(
-                17 + (22. * hot) as u8,
-                17 + (22. * hot) as u8,
-                20 + (25. * hot) as u8,
-            ),
+            c.gamma_multiply(if selected { hot } else { hot * 0.68 }),
         );
     }
-    if response.has_focus() {
+    if resp.has_focus() {
         ui.painter()
-            .rect_stroke(r, 9, (1., PINK), StrokeKind::Inside);
+            .rect_stroke(r, 9, (1., DIM), StrokeKind::Inside);
     }
-    response
+    resp
 }
-fn row(ui: &mut Ui, r: Rect, k: Icon, label: &str, active: bool) -> bool {
-    let clicked = hit(ui, r, label, active).clicked();
-    let ink = if active {
-        WHITE
-    } else {
-        Color::from_rgb(198, 199, 210)
-    };
+fn tool(ui: &mut Ui, r: Rect, k: Icon, title: &str, color: Color) -> bool {
+    let resp = hit(ui, r, title, false).on_hover_text(title);
+    resp.widget_info(|| {
+        egui::WidgetInfo::labeled(egui::WidgetType::Button, ui.is_enabled(), title)
+    });
     icon(
         ui,
-        r.left_center() + vec2(18., 0.),
+        r.center(),
         k,
-        if active { PINK } else { ink },
+        if resp.hovered() { WHITE } else { color },
     );
+    resp.clicked()
+}
+fn row(ui: &mut Ui, r: Rect, k: Icon, label: &str, active: bool) -> bool {
+    let resp = hit(ui, r, label, active);
+    resp.widget_info(|| {
+        egui::WidgetInfo::selected(egui::WidgetType::Button, ui.is_enabled(), active, label)
+    });
+    let c = if active || resp.hovered() { WHITE } else { INK };
+    icon(ui, r.left_center() + vec2(16., 0.), k, c);
+    left(
+        ui,
+        place(r.min + vec2(32., 0.), r.width() - 40., r.height()),
+        label,
+        13.5,
+        c,
+    );
+    resp.clicked()
+}
+fn pill(ui: &mut Ui, r: Rect, s: &str, primary: bool) -> bool {
+    let resp = ui
+        .interact(r, ui.id().with(s), Sense::click())
+        .on_hover_cursor(egui::CursorIcon::PointingHand);
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, ui.is_enabled(), s));
+    let hot = motion(ui, resp.id.with("ink"), resp.hovered(), 0.12);
+    let press = motion(
+        ui,
+        resp.id.with("scale"),
+        resp.is_pointer_button_down_on(),
+        0.085,
+    );
+    let fill = if primary {
+        Color::from_gray(228 + (hot * 24.) as u8)
+    } else {
+        Color::from_gray(37 + (hot * 11.) as u8)
+    };
+    ui.painter().rect_filled(r.shrink(press), 9, fill);
+    if resp.has_focus() {
+        ui.painter()
+            .rect_stroke(r.expand(1.), 9, (1., DIM), StrokeKind::Inside);
+    }
     text(
         ui,
-        r.left_center() + vec2(38., 0.),
-        Align2::LEFT_CENTER,
-        label,
+        r.center(),
+        Align2::CENTER_CENTER,
+        s,
         14.,
-        ink,
+        if primary { BG } else { WHITE },
         false,
     );
-    clicked
+    resp.clicked()
 }
-fn limit(s: &str, n: usize) -> String {
-    let clean = s.replace(['\n', '\r'], " ");
-    if clean.chars().count() > n {
-        format!("{}…", clean.chars().take(n).collect::<String>())
-    } else {
-        clean
+fn image(ui: &Ui, tex: egui::TextureId, r: Rect) {
+    ui.painter().image(
+        tex,
+        r,
+        Rect::from_min_max(Pos2::ZERO, pos2(1., 1.)),
+        Color::WHITE,
+    );
+}
+fn rail_width(width: f32) -> f32 {
+    (width * 0.211).clamp(222., 290.).round()
+}
+
+fn inspector_overlay(width: f32, rail_open: bool) -> bool {
+    width - if rail_open { rail_width(width) } else { 0. } < 781.
+}
+impl Page {
+    fn is_settings(self) -> bool {
+        matches!(
+            self,
+            Self::General
+                | Self::Settings
+                | Self::Control
+                | Self::Appearance
+                | Self::Shortcuts
+                | Self::Voice
+                | Self::Privacy
+        )
     }
 }
 impl Pilot {
-    pub(super) fn navigate(&mut self, to: Page) {
-        self.page = to;
-        self.changed = Instant::now();
+    fn location(&self) -> Location {
+        Location {
+            page: self.page,
+            index: self.current,
+        }
+    }
+    fn switch(&mut self, loc: Location) {
+        self.cancel_speech();
+        self.current = loc.index;
+        if self.configuring() != loc.page.is_settings() {
+            self.close_search();
+            self.focus_input = false;
+        }
+        self.page = loc.page;
+        self.motion.enter();
+        self.permission = false;
+        self.consent = false;
+        if !self.page.is_settings() {
+            self.last_settings.clear();
+        }
+        self.show_steps = false;
+        self.editing = false;
+    }
+    fn visit(&mut self, to: Location) {
+        if self.location() != to {
+            if !(self.configuring() && to.page.is_settings()) {
+                self.back.push(self.location());
+                if self.back.len() > 48 {
+                    self.back.remove(0);
+                }
+                self.forward.clear();
+            }
+            self.switch(to);
+        }
+    }
+    pub(super) fn navigate(&mut self, page: Page) {
+        self.visit(Location { page, index: None });
+    }
+    pub(super) fn open_entry(&mut self, i: usize) {
+        self.visit(Location {
+            page: Page::Review,
+            index: Some(i),
+        });
+    }
+    fn previous(&mut self) {
+        if let Some(page) = self.back.pop() {
+            self.forward.push(self.location());
+            self.switch(page);
+        }
+    }
+    fn next(&mut self) {
+        if let Some(page) = self.forward.pop() {
+            self.back.push(self.location());
+            self.switch(page);
+        }
+    }
+    fn return_to_app(&mut self) {
+        if self.back.is_empty() {
+            self.navigate(Page::Compose)
+        } else {
+            self.previous();
+        }
     }
     fn fresh(&mut self) {
-        self.goal.clear();
-        self.consent = false;
+        self.cancel_speech();
+        self.close_search();
+        self.editing = false;
         self.error = false;
-        self.log.clear();
         self.status.clear();
+        self.goal.clear();
+        self.reset_draft_edit = true;
         self.navigate(Page::Compose);
+        self.focus_input = true;
     }
-    fn model_name(&self) -> String {
+    fn choose(&mut self, s: &str) {
+        self.replace_prefill(s.into());
+    }
+    fn configuring(&self) -> bool {
+        self.page.is_settings()
+    }
+    fn chat(&self) -> bool {
+        matches!(self.page, Page::Welcome | Page::Compose | Page::Review)
+    }
+    pub(super) fn model_name(&self) -> String {
         #[cfg(feature = "remote-providers")]
         if self.cloud {
             return if self.provider.model.is_empty() {
                 "Выбрать модель".into()
+            } else if self.provider.validate().is_ok() {
+                self.provider.model.clone()
             } else {
-                limit(&self.provider.model, 28)
+                "Проверить модель".into()
             };
         }
         "Локальная модель".into()
     }
-    fn rail(&mut self, ui: &mut Ui, r: Rect) {
-        ui.painter().rect_filled(r, 0, RAIL);
-        let x = r.left() + 12.;
-        let y = r.top();
-        let width = r.width() - 24.;
-        ui.painter().image(
-            self.logo.id(),
-            place(pos2(x + 7., y + 17.), 30., 30.),
-            Rect::from_min_max(pos2(0., 0.), pos2(1., 1.)),
-            WHITE,
-        );
-        text(
-            ui,
-            pos2(x + 45., y + 32.),
-            Align2::LEFT_CENTER,
-            "Skyfade",
-            18.,
-            WHITE,
-            true,
-        );
-        let fold = place(pos2(r.right() - 45., y + 15.), 32., 32.);
-        if hit(ui, fold, "fold", false)
-            .on_hover_text("Свернуть меню")
-            .clicked()
+    pub(super) fn escape(&mut self, ctx: &Context) {
+        if ctx.memory(|m| m.any_popup_open()) {
+            ctx.memory_mut(|m| m.close_popup());
+        } else if self.configuring() && !self.last_settings.is_empty() {
+            self.last_settings.clear();
+        } else if self.editing {
+            self.editing = false;
+        } else if self.searching {
+            self.close_search();
+        } else if self.configuring() || !self.chat() {
+            self.return_to_app();
+        } else if self.inspector
+            && (self.inspector_manual
+                || inspector_overlay(ctx.screen_rect().width(), !self.collapsed))
         {
-            self.collapsed = true;
+            // Esc must also dismiss an overlay opened by a saved preference.
+            self.inspector_manual = true;
+            self.inspector = false;
+            if inspector_overlay(ctx.screen_rect().width(), !self.collapsed) {
+                self.focus_input = true;
+            }
+        } else if let Some(id) = ctx.memory(|m| m.focused()) {
+            ctx.memory_mut(|m| m.surrender_focus(id));
         }
-        icon(ui, fold.center(), Icon::Panel, DIM);
-        let line = |h| place(pos2(x, y + h), width, 38.);
-        if row(
-            ui,
-            line(72.),
-            Icon::Write,
-            "Новая задача",
-            self.page == Page::Compose,
-        ) {
-            self.fresh();
+    }
+    pub(super) fn show_notice(&mut self, s: &str) {
+        self.toast = Some((s.into(), Instant::now()));
+    }
+    fn close_search(&mut self) {
+        self.searching = false;
+        self.focus_search = false;
+        self.query.clear();
+    }
+    fn toggle_rail(&mut self) {
+        self.collapsed = !self.collapsed;
+        if self.collapsed {
+            self.close_search();
+            self.editing = false;
         }
-        if row(
-            ui,
-            line(114.),
-            Icon::Sliders,
-            "Модель и доступ",
-            self.page == Page::Settings,
-        ) {
-            self.navigate(Page::Settings)
+    }
+    fn toggle_search(&mut self) {
+        if self.configuring() {
+            self.return_to_app();
         }
-        text(
-            ui,
-            pos2(x + 10., y + 193.),
-            Align2::LEFT_CENTER,
-            "Недавние",
-            13.,
-            DIM,
-            true,
-        );
-        if self.entries.is_empty() {
+        self.collapsed = false;
+        self.editing = false;
+        self.focus_input = false;
+        self.searching = !self.searching;
+        self.focus_search = self.searching;
+        self.query.clear();
+    }
+    fn shortcuts(&mut self, ui: &mut Ui) {
+        let h = ui.allocate_space(vec2(ui.available_width(), 37.)).1;
+        left(ui, h, "Сочетания клавиш", 24., WHITE);
+        sub(ui, "Быстрые действия в Skyfade");
+        ui.add_space(28.);
+        for (s, key) in [
+            ("Новая задача", "Ctrl + N"),
+            ("Избранное", "Ctrl + D"),
+            ("Поиск по задачам", "Ctrl + K"),
+            ("Показать или скрыть боковую панель", "Ctrl + B"),
+            ("Открыть настройки", "Ctrl + ,"),
+            ("Запустить задачу", "Ctrl + Enter"),
+            ("Подтвердить шаг", "F8"),
+            ("Остановить выполнение", "F9"),
+            ("Закрыть меню или вернуться", "Esc"),
+        ] {
+            let r = ui.allocate_space(vec2(ui.available_width(), 48.)).1;
+            line(ui, r);
+            left(ui, r, s, 14., WHITE);
+            let w = width(ui, key, 13.) + 20.;
+            let cap = Rect::from_center_size(r.right_center() - vec2(w / 2., 0.), vec2(w, 25.));
+            ui.painter().rect_filled(cap, 7, CARD);
             text(
                 ui,
-                pos2(x + 10., y + 226.),
-                Align2::LEFT_CENTER,
-                "Задач пока нет",
+                cap.center(),
+                Align2::CENTER_CENTER,
+                key,
                 13.,
-                DIM,
+                INK,
                 false,
             );
-        } else {
-            let clear = place(pos2(r.right() - 44., y + 178.), 30., 30.);
-            if hit(ui, clear, "clear", false)
-                .on_hover_text("Очистить список задач")
-                .clicked()
-            {
-                self.entries.clear();
-                self.fresh();
-            }
-            icon(ui, clear.center(), Icon::X, DIM);
-            let area =
-                Rect::from_min_max(pos2(x, y + 213.), pos2(r.right() - 12., r.bottom() - 118.));
-            let mut list = region(ui, area, "recents");
-            egui::ScrollArea::vertical().show(&mut list, |ui| {
-                for i in 0..self.entries.len() {
-                    let (_, r) = ui.allocate_space(vec2(width, 34.));
-                    let e = &self.entries[i];
-                    let chosen = hit(ui, r, ("history", i), false)
-                        .on_hover_text(&e.goal)
-                        .clicked();
-                    icon(
-                        ui,
-                        r.left_center() + vec2(14., 0.),
-                        Icon::Archive,
-                        if e.error { PINK } else { DIM },
-                    );
-                    text(
-                        ui,
-                        r.left_center() + vec2(32., 0.),
-                        Align2::LEFT_CENTER,
-                        &limit(&e.goal, 19),
-                        13.,
-                        WHITE,
-                        false,
-                    );
-                    if chosen {
-                        self.goal = e.goal.clone();
-                        self.status = e.status.clone();
-                        self.log = e.log.clone();
-                        self.error = e.error;
-                        self.consent = false;
-                        self.navigate(Page::Review)
-                    }
-                }
-            });
         }
-        let bottom = r.bottom() - 94.;
-        if row(
-            ui,
-            place(pos2(x, bottom), width, 36.),
-            Icon::Help,
-            "Как пользоваться",
-            self.page == Page::Help,
-        ) {
-            self.navigate(Page::Help)
-        }
-        ui.painter()
-            .hline(x + 8. ..=r.right() - 20., bottom + 44., (1., EDGE));
-        text(
-            ui,
-            pos2(x + 9., bottom + 68.),
-            Align2::LEFT_CENTER,
-            "Skyfade  0.2.0",
-            12.,
-            DIM,
-            false,
-        );
-        text(
-            ui,
-            pos2(r.right() - 21., bottom + 68.),
-            Align2::RIGHT_CENTER,
-            "PREVIEW",
-            10.,
-            PINK,
-            true,
-        );
     }
-    fn compose(&mut self, ui: &mut Ui, r: Rect) {
-        let wide = (r.width() - 60.).min(720.);
-        let cx = r.center().x;
-        let y = r.top() + ((r.height() - 448.) * 0.43).max(10.);
-        let left = cx - wide / 2.;
-        let t = ui.input(|s| s.time) as f32;
-        let still = self.reduced || !ui.input(|i| i.focused);
-        if !still {
-            ui.ctx().request_repaint_after(Duration::from_millis(45));
-        }
-        mascot(ui, pos2(cx, y + 45.), t, still);
-        text(
-            ui,
-            pos2(cx, y + 116.),
-            Align2::CENTER_CENTER,
-            "Чем помочь на экране?",
-            if wide < 520. { 28. } else { 33. },
-            WHITE,
-            true,
-        );
-        let bar = place(pos2(left, y + 166.), wide, 145.);
-        let edit = ui.id().with("goal");
-        let focused = ui.memory(|m| m.has_focus(edit));
-        let amt = ui
-            .ctx()
-            .animate_bool_with_time(edit.with("focus"), focused, 0.2);
-        let p = ui.painter().clone();
-        p.rect_filled(bar.translate(vec2(0., 5.)), 22, Color::from_black_alpha(30));
-        p.rect_filled(bar, 22, CARD);
-        p.rect_stroke(
-            bar,
-            22,
-            Stroke::new(
-                1.2_f32,
-                Color::from_rgb(65 + (amt * 106.) as u8, 65, 75 + (amt * 25.) as u8),
-            ),
-            StrokeKind::Inside,
-        );
-        let mut a = region(
-            ui,
-            place(bar.min + vec2(20., 16.), wide - 40., 73.),
-            "input",
-        );
-        egui::ScrollArea::vertical().show(&mut a, |ui| {
-            let resp = ui.add(
-                egui::TextEdit::multiline(&mut self.goal)
-                    .id(edit)
-                    .hint_text("Опишите задачу или продиктуйте её…")
-                    .frame(false)
-                    .desired_rows(3)
-                    .desired_width(f32::INFINITY)
-                    .font(FontId::proportional(17.))
-                    .char_limit(700),
-            );
-            if resp.changed() {
-                self.consent = false;
-                self.error = false
-            }
-        });
-        let cy = bar.bottom() - 31.;
-        let model = place(pos2(left + 10., cy - 17.), (wide - 145.).min(260.), 34.);
-        if hit(ui, model, "model", false)
-            .on_hover_text("Настроить модель")
-            .clicked()
-        {
-            self.navigate(Page::Settings);
-        }
-        icon(ui, pos2(left + 29., cy), Icon::Sliders, SOFT);
-        text(
-            ui,
-            pos2(left + 49., cy),
-            Align2::LEFT_CENTER,
-            &self.model_name(),
-            13.,
-            SOFT,
-            false,
-        );
-        let voice = Rect::from_center_size(pos2(bar.right() - 84., cy), Vec2::splat(35.));
-        if hit(ui, voice, "voice", self.speech.is_some())
-            .on_hover_text("Диктовать задачу")
-            .clicked()
-        {
-            if self.speech.is_some() {
-                self.stop.store(true, Ordering::Release);
-            } else {
-                self.speech()
-            }
-        }
-        icon(
-            ui,
-            voice.center(),
-            Icon::Voice,
-            if self.speech.is_some() { PINK } else { WHITE },
-        );
-        let launch = Rect::from_center_size(pos2(bar.right() - 33., cy), Vec2::splat(38.));
-        let enabled = !self.goal.trim().is_empty() && self.speech.is_none();
-        let send =
-            hit(ui, launch, "launch", false).on_hover_text("Запустить задачу  ·  Ctrl+Enter");
-        p.circle_filled(
-            launch.center(),
-            if send.hovered() && enabled { 20. } else { 18. },
-            if enabled {
-                RED
-            } else {
-                Color::from_rgb(75, 73, 83)
-            },
-        );
-        icon(ui, launch.center(), Icon::Arrow, WHITE);
-        let mut hint = region(
-            ui,
-            place(pos2(left + 2., bar.bottom() + 13.), wide - 4., 96.),
-            "consent",
-        );
-        let mut consent =
-            "Разрешить снимки всего экрана локальной модели на эту задачу".to_string();
-        #[cfg(feature = "remote-providers")]
-        if self.cloud {
-            consent = format!(
-                "Разрешить отправку снимков всего экрана, задачи и шагов на {}",
-                self.provider
-                    .host()
-                    .unwrap_or_else(|_| "указанный сервер".into())
-            );
-        }
-        hint.checkbox(&mut self.consent, Text::new(consent).size(13.).color(SOFT));
-        if enabled
-            && (send.clicked() || ui.input(|i| i.modifiers.ctrl && i.key_pressed(egui::Key::Enter)))
-        {
-            if let Err(e) = self.start(ui.ctx()) {
-                self.error = true;
-                self.status = e;
-            }
-        }
-        if self.error || self.speech.is_some() {
-            hint.label(Text::new(&self.status).color(PINK).size(13.));
+    fn hotkeys(&mut self, ui: &mut Ui) {
+        if self.favorites.is_some() || !ui.is_enabled() {
             return;
         }
-        let choices = [
-            (
-                Icon::Search,
-                "Найти текст",
-                "В открытом редакторе открой поиск и найди слово «макет».",
-            ),
-            (
-                Icon::Pointer,
-                "Нажать кнопку",
-                "Найди на экране кнопку «Далее» и нажми её один раз.",
-            ),
-            (
-                Icon::Screen,
-                "Изучить экран",
-                "Кратко опиши, что сейчас видно на экране, без кликов и ввода.",
-            ),
-        ];
-        let chip_width = (wide / 3. - 8.).min(162.);
-        for (i, (k, label, task)) in choices.into_iter().enumerate() {
-            let rect = Rect::from_center_size(
-                pos2(cx + (i as f32 - 1.) * (chip_width + 10.), y + 410.),
-                vec2(chip_width, 36.),
-            );
-            let resp = hit(ui, rect, label, false);
-            p.rect_stroke(rect, 10, (1., EDGE), StrokeKind::Inside);
-            icon(ui, rect.left_center() + vec2(18., 0.), k, DIM);
-            text(
-                ui,
-                rect.center() + vec2(11., 0.),
-                Align2::CENTER_CENTER,
-                label,
-                12.5,
-                SOFT,
-                false,
-            );
-            if resp.clicked() {
-                self.goal = task.into();
-                self.consent = false;
-                ui.memory_mut(|m| m.request_focus(edit));
+        #[cfg(feature = "remote-providers")]
+        if self.api.confirm_forget {
+            return;
+        }
+        if !ui.is_enabled()
+            || !ui.input(|i| i.focused)
+            || self.permission
+            || ui.memory(|m| m.any_popup_open())
+        {
+            return;
+        }
+        use egui::{Key, Modifiers};
+        let cmd = |k| ui.input_mut(|i| i.consume_key(Modifiers::COMMAND, k));
+        if !self.configuring() && cmd(Key::D) {
+            self.open_favorites();
+            ui.disable();
+            return;
+        }
+        if cmd(Key::N) {
+            self.fresh();
+        }
+        if !self.configuring() && cmd(Key::B) {
+            self.toggle_rail();
+        }
+        if cmd(Key::K) {
+            if self.configuring() {
+                self.focus_search = true;
+            } else {
+                self.toggle_search();
             }
         }
-    }
-    fn details(&mut self, ui: &mut Ui, r: Rect) {
-        let wide = (r.width() - 64.).min(610.);
-        let mut body = region(
-            ui,
-            place(
-                pos2(r.center().x - wide / 2., r.top() + 16.),
-                wide,
-                r.height() - 32.,
-            ),
-            "details",
-        );
-        egui::ScrollArea::vertical().show(&mut body,|ui|{
-            ui.set_width(wide-12.);
-            ui.spacing_mut().item_spacing=vec2(8.,12.);
-            match self.page{
-                Page::Settings=>{
-                    card().show(ui,|ui|{
-                        ui.set_width(wide-54.);
-                        ui.spacing_mut().interact_size.y=34.;
-                        self.settings(ui)
-                    });
-                    card().show(ui,|ui|{
-                        ui.set_width(wide-54.);
-                        ui.label(title("Разрешения и вид",18.));
-                        ui.checkbox(&mut self.nav,"Автоматически наводить мышь и прокручивать");
-                        ui.checkbox(&mut self.reduced,"Уменьшить движение");
-                        sub(ui,"Клики, клавиши, перетаскивание и ввод текста всегда требуют F8. До 16 шагов и 5 минут на задачу.");
-                    });
-                    if ui.add(button("Готово")).clicked(){self.consent=false;self.navigate(Page::Compose)}
-                }
-                Page::Help=>{
-                    ui.label(title("Первые шаги",26.));
-                    let help=[
-                        ("01   Подключите модель","В «Модель и доступ» выберите локальный llama.cpp или API со зрением. Укажите модель, которая понимает изображения и возвращает JSON."),
-                        ("02   Подготовьте экран","Откройте нужное приложение. Закройте личные документы и уведомления. Агент видит весь экран. При выборе API снимки отправляются провайдеру."),
-                        ("03   Дайте задачу","Введите команду и разрешите снимки на одну задачу. Нажмите стрелку. За 4 секунды переключитесь в нужное окно с помощью Alt+Tab."),
-                        ("04   Проверьте действие","Сверьте цель на миниатюре и текст. F8 подтверждает шаг, F9 останавливает сеанс. Активное приложение тоже может получить эти клавиши. Не подтверждайте платежи, удаление, ввод паролей и незнакомые команды."),
-                        ("05   Завершение","После шага агент сверит экран с задачей. При сомнении остановите сеанс. Задачи хранятся в памяти до выхода. Для старого режима запускайте skyfade --classic.")];
-                    for (heading,explain) in help{ui.label(title(heading,16.));sub(ui,explain);ui.add_space(6.);}
-                    if ui.add(button("К задаче")).clicked(){self.navigate(Page::Compose)}
-                }
-                Page::Review=>{
-                    ui.label(title("Результат задачи",25.));
-                    sub(ui,&self.goal);
-                    card().show(ui,|ui|{
-                        ui.set_width(wide-54.);
-                        ui.label(Text::new(&self.status).color(if self.error{PINK}else{MINT}).size(16.));
-                        for (i,s) in self.log.iter().enumerate(){sub(ui,format!("{:02}    {s}",i+1));}
-                    });
-                    ui.horizontal(|ui|{
-                        if ui.add(button("Повторить")).clicked(){self.consent=false;self.error=false;self.navigate(Page::Compose)}
-                        if ui.button("Новая задача").clicked(){self.fresh();}
-                    });
-                }
-                Page::Compose=>{}
-            }
-        });
+        if cmd(Key::Comma) && !self.configuring() {
+            self.navigate(Page::General);
+        }
+        if ui.input_mut(|i| i.consume_key(Modifiers::ALT, Key::ArrowLeft)) {
+            self.previous();
+        }
+        if ui.input_mut(|i| i.consume_key(Modifiers::ALT, Key::ArrowRight)) {
+            self.next();
+        }
     }
     pub(super) fn home(&mut self, ui: &mut Ui) {
+        self.hotkeys(ui);
         let total = ui.max_rect();
-        let amt = if self.reduced {
-            if self.collapsed {
-                0.
-            } else {
-                1.
-            }
-        } else {
-            ui.ctx()
-                .animate_bool_with_time(ui.id().with("rail-open"), !self.collapsed, 0.2)
-        };
-        let side = total.width().mul_add(0.20, 0.).clamp(195., 238.);
+        if !self.inspector_manual {
+            self.inspector = match self.display_prefs.inspector {
+                1 => true,
+                2 => false,
+                _ => total.width() >= 1150.,
+            };
+        }
+        self.chrome(ui, total);
+        let open = !self.collapsed || self.configuring();
+        let t = motion(ui, ui.id().with("rail-open"), open, 0.205);
+        let side = rail_width(total.width());
         let rail = place(
-            total.min - vec2(side * (1. - amt), 0.),
+            total.min + vec2(-((1. - t) * side).round(), 36.),
             side,
-            total.height(),
+            total.height() - 36.,
         );
-        if amt > 0.001 {
-            self.rail(ui, rail)
-        }
-        let base = Rect::from_min_max(pos2(rail.right(), total.top()), total.max);
-        ui.painter().vline(
-            base.left(),
-            base.y_range(),
-            (1., Color::from_rgb(39, 39, 45)),
-        );
-        let head = base.left_top() + vec2(23., 30.);
-        if self.collapsed {
-            let rect = Rect::from_center_size(head + vec2(6., 0.), Vec2::splat(35.));
-            if hit(ui, rect, "unfold", false).clicked() {
-                self.collapsed = false
+        if t > 0. {
+            let mut rr = region(ui, rail, "sidebar");
+            if !open {
+                rr.disable();
             }
-            icon(ui, rect.center(), Icon::Panel, SOFT)
+            self.rail(&mut rr, rail);
         }
-        let name = match self.page {
-            Page::Compose => "Рабочий стол",
-            Page::Help => "Справка",
-            Page::Review => "История",
-            Page::Settings => "Настройки",
+        let base = Rect::from_min_max(pos2(rail.right(), rail.top()), total.max);
+        let round = egui::CornerRadius {
+            nw: 11,
+            sw: 11,
+            ne: 0,
+            se: 0,
         };
-        text(
-            ui,
-            head + vec2(if self.collapsed { 34. } else { 0. }, 0.),
-            Align2::LEFT_CENTER,
-            name,
-            14.,
-            WHITE,
-            true,
+        ui.painter().rect_filled(base, round, BG);
+        ui.painter().rect_stroke(
+            base,
+            round,
+            (1., Color::from_rgb(25, 25, 28)),
+            StrokeKind::Inside,
         );
-        let gate = place(pos2(base.right() - 190., base.top() + 13.), 171., 34.);
-        if hit(ui, gate, "access", false).clicked() {
-            self.navigate(Page::Settings)
+        let top = if self.configuring() { 32. } else { 46. };
+        if !self.configuring() {
+            self.thread_header(ui, base);
         }
-        icon(ui, gate.left_center() + vec2(18., 0.), Icon::Shield, MINT);
-        text(
-            ui,
-            gate.left_center() + vec2(34., 0.),
-            Align2::LEFT_CENTER,
-            if self.nav {
-                "Автопрокрутка"
+        let mut r = base.with_min_y(base.top() + top);
+        let chat = self.chat();
+        // Decide docking from the final width, not the moving edge of the
+        // sidebar. Resize the reserved space separately from the visible sheet.
+        let overlay = inspector_overlay(total.width(), open);
+        let show = chat && self.inspector;
+        let v = motion(ui, ui.id().with("info"), show, 0.205);
+        let docked = motion(ui, ui.id().with("docked"), show && !overlay, 0.205);
+        let shade = (v - docked).max(0.);
+        let info_width = (base.width() * 0.254).clamp(222., 300.).round();
+        let drawer = place(
+            pos2(base.right() - info_width - 10., r.top() + 3.),
+            info_width,
+            (r.height() - 18.).min(if self.page == Page::Review {
+                292.
             } else {
-                "С подтверждением"
-            },
-            13.,
-            SOFT,
-            false,
+                262.
+            }),
         );
-        let r = Rect::from_min_max(base.min + vec2(0., 54.), base.max - vec2(0., 36.));
-        let progress = if self.reduced {
-            1.
-        } else {
-            (self.changed.elapsed().as_secs_f32() / 0.24).min(1.)
-        };
+        if chat {
+            let reserve = ((info_width + 10.) * docked).round();
+            // The compositor may resize straight from a wide to a compact view.
+            r.max.x -= reserve.min((base.width() - 500.).max(0.));
+        }
+        let ease = self.motion.page(ui);
         let mut content = region(ui, r, "page");
-        if progress < 1. {
-            content.set_opacity(0.3 + 0.7 * progress);
-            ui.ctx().request_repaint();
+        if chat && ((overlay && show) || shade > 0.) {
+            content.disable();
         }
-        if self.page == Page::Compose {
-            self.compose(&mut content, r)
+        if chat {
+            self.conversation(&mut content, r, ease);
         } else {
-            self.details(&mut content, r)
+            content.set_opacity(0.1 + 0.9 * ease);
+            self.details(&mut content, r.translate(vec2(0., 6. * (1. - ease))));
         }
-        text(
-            ui,
-            base.center_bottom() - vec2(0., 20.),
-            Align2::CENTER_CENTER,
-            "F8   Подтвердить шаг         ·         F9   Остановить         ·         До 16 шагов",
-            12.,
-            DIM,
-            false,
-        );
+        if v > 0. && chat {
+            let d = drawer.translate(vec2(((1. - v) * (info_width + 10.)).round(), 0.));
+            if shade > 0. {
+                let out = r;
+                let sense = Sense::click() - Sense::focusable_noninteractive();
+                let modal = ui.interact(out, ui.id().with("close-info"), sense);
+                if modal.clicked() && !d.contains(modal.interact_pointer_pos().unwrap_or_default())
+                {
+                    self.inspector = false;
+                    self.inspector_manual = true;
+                }
+                ui.painter()
+                    .rect_filled(out, 0, Color::from_black_alpha((70. * shade) as u8));
+            }
+            let mut sheet = region(ui, d.intersect(base), "info");
+            if !show {
+                sheet.disable();
+            }
+            sheet.set_opacity(v);
+            self.inspector_panel(&mut sheet, d);
+        }
+        if let Some((msg, time)) = &self.toast {
+            if let Some(fade) = motion::notice(ui, time.elapsed().as_secs_f32()) {
+                let pt = pos2(base.center().x, base.top() + 56. + (1. - fade) * 4.);
+                let rect = Rect::from_center_size(pt, vec2(width(ui, msg, 13.) + 32., 32.));
+                ui.painter()
+                    .rect_filled(rect, 16, CARD.gamma_multiply(fade));
+                text(
+                    ui,
+                    pt,
+                    Align2::CENTER_CENTER,
+                    msg,
+                    13.,
+                    WHITE.gamma_multiply(fade),
+                    false,
+                );
+            } else {
+                self.toast = None;
+            }
+        }
+        if self.prefill_guard
+            && ui.input(|i| !i.key_down(egui::Key::Enter) && !i.pointer.any_down())
+        {
+            self.prefill_guard = false;
+        }
+        if ui.is_enabled() && !self.permission && self.favorites.is_none() {
+            chrome::resize(ui, total);
+        }
     }
 }

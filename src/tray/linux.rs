@@ -1,6 +1,8 @@
 //! Native Linux tray with a dedicated GTK/GLib event thread. The tray never captures a window,
 //! keeps an assistant request running, edits credentials, or auto-starts.
 use super::TrayEvent;
+#[path = "tray_asset.rs"]
+mod tray_asset;
 use libloading::Library;
 use std::cell::Cell;
 use std::ffi::{c_char, c_int, c_ulong, c_void, CStr};
@@ -19,7 +21,7 @@ type MenuPosition = unsafe extern "C" fn(Ptr, *mut c_int, *mut c_int, *mut c_int
 const UNAVAILABLE: &str =
     "Панель задач не поддерживает значки skyfade. Приложение останется открытым.";
 const APP_ID: &CStr = c"skyfade";
-const ICON: &CStr = c"applications-accessories";
+const FALLBACK_ICON: &CStr = c"applications-accessories";
 const LABEL: &CStr = c"skyfade";
 
 macro_rules! bind {
@@ -61,6 +63,7 @@ bind!(Gtk, "libgtk-3.so.0", {
     gtk_menu_popdown: unsafe extern "C" fn(Ptr),
     gtk_widget_show_all: unsafe extern "C" fn(Ptr),
     gtk_widget_destroy: unsafe extern "C" fn(Ptr),
+    gtk_status_icon_new_from_file: unsafe extern "C" fn(*const c_char) -> Ptr,
     gtk_status_icon_new_from_icon_name: unsafe extern "C" fn(*const c_char) -> Ptr,
     gtk_status_icon_set_name: unsafe extern "C" fn(Ptr, *const c_char),
     gtk_status_icon_set_title: unsafe extern "C" fn(Ptr, *const c_char),
@@ -303,7 +306,12 @@ enum Icon {
     XEmbed(Object),
 }
 impl Icon {
-    fn xapp(gtk: &'static Gtk, menu: &Menu, sink: &Rc<Sink>) -> Result<Self, String> {
+    fn xapp(
+        gtk: &'static Gtk,
+        menu: &Menu,
+        sink: &Rc<Sink>,
+        asset: Option<&CStr>,
+    ) -> Result<Self, String> {
         let api = XApp::get().ok_or(UNAVAILABLE)?;
         // SAFETY: XApp constructor returns a full GObject reference.
         let object = Object::take(gtk, unsafe {
@@ -331,7 +339,10 @@ impl Icon {
         // an additional reference, removed before shutdown; no primary menu
         // means a left click emits activate.
         unsafe {
-            (api.xapp_status_icon_set_icon_name)(object.ptr(), ICON.as_ptr());
+            (api.xapp_status_icon_set_icon_name)(
+                object.ptr(),
+                asset.unwrap_or(FALLBACK_ICON).as_ptr(),
+            );
             (api.xapp_status_icon_set_tooltip_text)(object.ptr(), LABEL.as_ptr());
             (api.xapp_status_icon_set_secondary_menu)(object.ptr(), menu.0.ptr());
             (api.xapp_status_icon_set_visible)(object.ptr(), 1);
@@ -339,10 +350,18 @@ impl Icon {
         Ok(icon)
     }
 
-    fn legacy(gtk: &'static Gtk, menu: &Menu, sink: &Rc<Sink>) -> Result<Self, String> {
+    fn legacy(
+        gtk: &'static Gtk,
+        menu: &Menu,
+        sink: &Rc<Sink>,
+        asset: Option<&CStr>,
+    ) -> Result<Self, String> {
         // SAFETY: GtkStatusIcon constructor returns a full GObject reference.
         let object = Object::take(gtk, unsafe {
-            (gtk.gtk_status_icon_new_from_icon_name)(ICON.as_ptr())
+            match asset {
+                Some(path) => (gtk.gtk_status_icon_new_from_file)(path.as_ptr()),
+                None => (gtk.gtk_status_icon_new_from_icon_name)(FALLBACK_ICON.as_ptr()),
+            }
         })?;
         let icon = Self::XEmbed(object);
         let Self::XEmbed(object) = &icon else {
@@ -479,10 +498,13 @@ fn run(
             send: on_event,
         });
         let menu = Menu::new(gtk, &sink)?;
+        let image = tray_asset::resolve();
+        let asset = image.as_deref();
         let icon = if local_bus() {
-            Icon::xapp(gtk, &menu, &sink).or_else(|_| Icon::legacy(gtk, &menu, &sink))?
+            Icon::xapp(gtk, &menu, &sink, asset)
+                .or_else(|_| Icon::legacy(gtk, &menu, &sink, asset))?
         } else {
-            Icon::legacy(gtk, &menu, &sink)?
+            Icon::legacy(gtk, &menu, &sink, asset)?
         };
         Ok((context, sink, menu, icon))
     };

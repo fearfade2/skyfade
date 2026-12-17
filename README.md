@@ -1,60 +1,85 @@
-<p align="center"><b>English</b> · <a href="README.ru.md">Русский</a></p>
+<p align="center"><b>English</b> &nbsp;·&nbsp; <a href="README.ru.md">Русский</a></p>
 
 <h1 align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/skyfade-dark.svg">
-    <img src="docs/skyfade-light.svg" alt="Skyfade" width="300">
+    <img src="docs/skyfade-light.svg" alt="Skyfade" width="270">
   </picture>
 </h1>
 
 <p align="center">
-  <a href="https://github.com/fearfade2/skyfade/tree/desktop-agent"><img src="https://img.shields.io/badge/preview-v0.2.0-d9103b" alt="Preview 0.2.0"></a>
-  <a href="Cargo.toml"><img src="https://img.shields.io/badge/Rust-1.89%2B-303039?logo=rust" alt="Rust 1.89+"></a>
-  <img src="https://img.shields.io/badge/Windows-x64-2376c7" alt="Windows x64">
-  <img src="https://img.shields.io/badge/Linux-X11-5f52ae?logo=linux&amp;logoColor=white" alt="Linux X11">
+  <b>Ask a question about your screen or guide an AI through a task, one step at a time.</b><br>
+  Use a local vision model or connect your own API. The desktop interface is in Russian.
 </p>
 
-<p align="center"><b>Describe the task. See the next move. Stay in control.</b></p>
+<p align="center">
+  <a href="https://github.com/fearfade2/skyfade/raw/refs/heads/desktop-agent/downloads/skyfade-0.2.2-preview-linux-x86_64.tar.gz"><b>Download 0.2.2 Preview for Linux x86_64</b></a>
+  &nbsp;·&nbsp; <a href="downloads/SHA256SUMS">SHA-256</a>
+  &nbsp;·&nbsp; <a href="docs/tour.gif">Watch the tour</a>
+  &nbsp;·&nbsp; <a href="https://github.com/fearfade2/skyfade/releases/tag/v0.1.5">Stable 0.1.5</a>
+</p>
 
-<p align="center"><img src="docs/agent.png" width="900" alt="Skyfade desktop agent with the task composer, model selector and session history"></p>
+<p align="center">
+  <a href="docs/agent.png"><img src="docs/agent.png" width="960" alt="Skyfade 0.2.2 with shortcuts on the left, the task composer below and approval settings on the right"></a>
+</p>
 
-Skyfade is a visual desktop agent for Linux X11 and Windows. Give it a goal, switch to an app, then review each proposed action in a floating panel. Skyfade takes another screenshot after each step so the model can check what changed. The interface is in Russian.
+## Two ways to work
 
-**This branch is the 0.2.0 preview.** The [published 0.1.5 packages](https://github.com/fearfade2/skyfade/releases/tag/v0.1.5) use the earlier editor-only interface.
+| Mode | Try asking | What happens |
+| --- | --- | --- |
+| **Screen overview**<br>Обзор экрана | “What does this error message mean?” | The model gets one screenshot and your question. Skyfade leaves your mouse and keyboard alone. |
+| **Supervised task**<br>С подтверждением | “Find the word ‘sketch’ in my open note.” | Skyfade shows the next action in a floating panel. Check the target, then press <kbd>F8</kbd> to approve that step or <kbd>F9</kbd> to stop. |
 
-## Build and run
+Clicks, drags, typing and shortcuts always need approval. You can let Skyfade move the pointer and scroll automatically. A task ends after 16 steps or five minutes, whichever comes first.
 
-Install Rust 1.89+ with Cargo. For Linux, use a local X11 desktop with XTest and install `xdotool` for text and shortcuts. Wayland input is unavailable. The Windows adapter targets the primary monitor and still needs native testing.
+## Inside Skyfade
+
+<table>
+  <tr>
+    <td width="50%"><a href="docs/scenarios.png"><img src="docs/scenarios.png" alt="Six example tasks, from finding text to scrolling a page"></a><br><b>Scenarios</b><br>Pick an example, edit the draft and save it as a favorite.</td>
+    <td width="50%"><a href="docs/appearance.png"><img src="docs/appearance.png" alt="Four themes, accent swatches and the reduced motion switch"></a><br><b>Appearance</b><br>Choose a theme, share a custom palette or reduce motion.</td>
+  </tr>
+  <tr>
+    <td width="50%"><a href="docs/remote.png"><img src="docs/remote.png" alt="Connection settings for an HTTPS model provider"></a><br><b>Model access</b><br>Connect a local model or use an API key for one session.</td>
+    <td width="50%"><a href="docs/control.png"><img src="docs/control.png" alt="Desktop control settings with approval and stop shortcuts"></a><br><b>Desktop controls</b><br>Check the approval keys and session limits before a task.</td>
+  </tr>
+</table>
+
+## Run the Linux preview
+
+Use an **X11** session with XTest, glibc 2.35 or later and `xdotool` for text and shortcuts. Desktop input on Wayland is unsupported. Download the archive and [checksum file](https://raw.githubusercontent.com/fearfade2/skyfade/desktop-agent/downloads/SHA256SUMS) into the same directory, then run as a regular user.
 
 ```sh
-git clone --branch desktop-agent https://github.com/fearfade2/skyfade.git
-cd skyfade
-cargo test --locked
-cargo run --release --locked --bin okno-assistant
+sha256sum -c SHA256SUMS &&
+tar -xzf skyfade-0.2.2-preview-linux-x86_64.tar.gz &&
+cd skyfade-0.2.2-preview-linux &&
+./skyfade
 ```
 
-## Give it a task
+For a practice note without desktop input, run `./skyfade --demo`. Use `./skyfade --classic` for the older editor and chat.
 
-1. Open **Модель и доступ** (Model and access). Select a vision-capable llama.cpp server on `127.0.0.1:8080`, or **Через API** for an HTTPS Chat Completions provider. The BluesMinds preset uses `https://api.bluesminds.com/v1`. Supply your own session key. Choose **Готово**.
-2. Open a blank test document. Hide private windows and notifications. Try “Find the word sketch in the editor”. Approve screen capture for this task and press the arrow or **Ctrl+Enter**.
-3. Switch to the target window with **Alt+Tab** within four seconds. Read the proposed action and check the marked position. **F8** approves one step. **F9** or **Стоп** stops the session. On Windows the focused app can also receive these keys.
-4. Review the result in **Недавние**. Each run stops after 16 steps or five minutes. Any model can misidentify a target. Stop if the proposed action looks wrong.
+1. Open **Настройки → Модель и доступ**. Choose a vision model running in llama.cpp at `127.0.0.1:8080` or select **Через API** for an HTTPS Chat Completions provider. In 0.2.2, **Получить модели** uses the entered key for this session. **Сохранить ключ** stores it in the system keyring.
+2. Hide private windows and notifications. Choose a mode, enter a task and press <kbd>Ctrl</kbd> + <kbd>Enter</kbd>. Check who will receive your screen before you grant access for this task.
+3. For a supervised task, switch to your target app within four seconds using <kbd>Alt</kbd> + <kbd>Tab</kbd>. Check each proposal. Stop if the model picks the wrong target.
 
-<p align="center"><img src="docs/step.png" width="494" alt="Reviewing one proposed click in the isolated test desktop"></p>
+> **What the model sees** · A capture includes the whole visible desktop, even unrelated windows. Supervised tasks send a fresh image, your goal and a summary of earlier actions at each step. A hosted provider may retain requests and charge for them. Stopping cannot recall a request or undo an action.
 
-| Action | Approval |
+<details>
+<summary><b>Shortcuts, history and saved data</b></summary>
+
+| Shortcut | Action |
 | --- | --- |
-| Click, double-click, right-click, drag | F8 for each action |
-| One line of text, selected navigation or editing keys | F8 for each action |
-| Point and scroll | F8 by default, optional automatic navigation |
-| Read the next frame and wait | Within the approved task |
+| Ctrl + K | Search this session’s tasks |
+| Ctrl + D | Open favorite templates |
+| Ctrl + B / Ctrl + Shift + B | Toggle the sidebar / task details |
+| Ctrl + Q | Quit, including when the tray is enabled |
 
-## Data and limits
+History stays in memory until you quit. Favorites are saved locally as plain text. Keep passwords and keys out of tasks and templates. Reusing a draft requires fresh approval. To remove a saved key, use **Забыть ключ** in model settings. Revocation is handled separately by the provider.
 
-A task captures the visible desktop, including unrelated windows. Skyfade masks its control panel and fits the screen onto a 1000 × 1000 canvas. The selected model receives that image, your goal and a summary of earlier actions at every step. A hosted API can incur charges and retain requests. Stop cannot retract a sent request or undo completed actions.
+</details>
 
-The agent keeps task history and its API key in memory. Never include passwords in a task. Avoid sensitive accounts or irreversible actions during a session. The model has no shell command or direct file API. The optional [voice pack](docs/VOICE.md) lets you dictate an editable goal.
+## Source and releases
 
-**Other modes** · `--classic` opens the [older editor and chat](docs/GUIDE.ru.md). `--demo` runs the built-in training note without desktop input. The older technical guides apply to those modes.
+The download and screenshots above show **0.2.2 Preview**. The [Rust source](Cargo.toml) in this branch builds **0.2.1**. The exact 0.2.2 source is unavailable here. The Windows adapter still needs native testing. [Stable 0.1.5](https://github.com/fearfade2/skyfade/releases/tag/v0.1.5) has the earlier editor interface.
 
-[Project origins](PROVENANCE.md) · [Third-party notices](THIRD-PARTY-NOTICES.txt) · [Inter license](Inter-OFL.txt)
+[Build 0.2.1](docs/SOURCE.md) · [Voice input](docs/VOICE.md) · [Project origins](PROVENANCE.md) · [Third-party notices](THIRD-PARTY-NOTICES.txt) · [Inter license](Inter-OFL.txt)

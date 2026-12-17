@@ -126,20 +126,13 @@ impl Desktop {
         }
         Ok(win as u64)
     }
-    pub fn shot(&self) -> Result<Shot> {
-        let focus = self.focus()?;
+    fn dock_geometry(&self, scale: f32) -> Result<DockGeometry> {
         let root = self
             .conn
             .get_geometry(self.root)
             .map_err(bad)?
             .reply()
             .map_err(bad)?;
-        if root.width as usize * root.height as usize > Frame::MAX_PIXELS
-            || root.width > 32767
-            || root.height > 32767
-        {
-            return Err("Слишком большой рабочий стол.".into());
-        }
         let attrs = self
             .conn
             .get_window_attributes(self.panel)
@@ -161,8 +154,17 @@ impl Desktop {
             .map_err(bad)?
             .reply()
             .map_err(bad)?;
+        if !pos.same_screen || p.root != self.root {
+            return Err(STALE.into());
+        }
         let (x, y) = (pos.dst_x as i32, pos.dst_y as i32);
         let bounds = (x, y, x + p.width as i32, y + p.height as i32);
+        DockGeometry::checked(root.width.into(), root.height.into(), bounds, scale)
+    }
+    pub fn shot(&self, observe_only: bool, scale: f32) -> Result<Shot> {
+        let focus = if observe_only { 0 } else { self.focus()? };
+        let geometry = self.dock_geometry(scale)?;
+        let [width, height] = geometry.screen;
         let data = self
             .conn
             .get_image(
@@ -170,18 +172,18 @@ impl Desktop {
                 self.root,
                 0,
                 0,
-                root.width,
-                root.height,
+                width as u16,
+                height as u16,
                 u32::MAX,
             )
             .map_err(bad)?
             .reply()
             .map_err(bad)?
             .data;
-        if self.focus()? != focus {
+        if self.dock_geometry(scale)? != geometry || (!observe_only && self.focus()? != focus) {
             return Err(STALE.into());
         }
-        Shot::from_bgra(root.width.into(), root.height.into(), data, focus, bounds)
+        Shot::from_bgra(geometry, data, focus)
     }
     fn event(&self, kind: u8, key: u8, (x, y): Point) -> Result<()> {
         self.conn
